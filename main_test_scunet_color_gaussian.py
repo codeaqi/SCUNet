@@ -65,9 +65,14 @@ def main():
     # load model
     # ----------------------------------------
     from models.network_scunet import SCUNet as net
-    model = net(in_nc=n_channels,config=[4,4,4,4,4,4,4],dim=64)
+    # model = net(in_nc=n_channels,config=[2,2,2,2,2,2,2],dim=64)
+    model = net(in_nc=n_channels,config=[4,4,4,4,4,4,4],dim=64) # author
 
-    model.load_state_dict(torch.load(model_path), strict=True)
+    checkpoint = torch.load(model_path)
+    if 'model' in checkpoint:
+        model.load_state_dict(checkpoint['model'], strict=True)
+    else:
+        model.load_state_dict(checkpoint, strict=True)
     model.eval()
     for k, v in model.named_parameters():
         v.requires_grad = False
