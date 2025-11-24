@@ -23,6 +23,9 @@ model:
 batch_size: 24                   # 批大小，论文为24，可按显存调整
 num_workers: 4                   # DataLoader线程数
 total_iters: 1000000             # 总迭代次数
+pin_memory: true                 # 锁页内存，加速数据传输到GPU
+prefetch_factor: 2               # 每个worker预取的batch数量
+persistent_workers: false        # 保持worker进程常驻，避免重建开销
 
 # =============================================================================
 # 噪声配置
@@ -58,3 +61,4 @@ log_every: 100                   # 每多少迭代打印日志
 # =============================================================================
 seed: 123                        # 随机种子
 resume: null                     # 恢复训练的checkpoint路径，null表示从头训练
+pretrained: null                 # 预训练模型路径，只加载模型权重，不加载优化器状态

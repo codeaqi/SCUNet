@@ -11,6 +11,8 @@ import os
 import random
 import argparse
 import logging
+import time
+from datetime import datetime, timedelta
 
 import yaml
 import numpy as np
@@ -209,7 +211,9 @@ def main():
         batch_size=config['batch_size'],
         shuffle=True,
         num_workers=config['num_workers'],
-        pin_memory=True,
+        pin_memory=config.get('pin_memory', True),
+        prefetch_factor=config.get('prefetch_factor', 2),
+        persistent_workers=config.get('persistent_workers', False),
         drop_last=True
     )
     val_loader = DataLoader(
@@ -217,7 +221,9 @@ def main():
         batch_size=1,
         shuffle=False,
         num_workers=config['num_workers'],
-        pin_memory=True
+        pin_memory=config.get('pin_memory', True),
+        prefetch_factor=config.get('prefetch_factor', 2),
+        persistent_workers=config.get('persistent_workers', False)
     )
 
     # =========================================================================
@@ -274,7 +280,20 @@ def main():
     logger.info('=' * 60)
 
     # =========================================================================
-    # 恢复训练（如果指定了checkpoint）
+    # 加载预训练模型（只加载模型权重，用于微调）
+    # =========================================================================
+    if config.get('pretrained') is not None:
+        pretrained_path = config['pretrained']
+        pretrained_dict = torch.load(pretrained_path)
+        # 预训练模型可能直接是state_dict，也可能包含在checkpoint中
+        if 'model' in pretrained_dict:
+            model.load_state_dict(pretrained_dict['model'])
+        else:
+            model.load_state_dict(pretrained_dict)
+        logger.info('加载预训练模型: {}'.format(pretrained_path))
+
+    # =========================================================================
+    # 恢复训练（如果指定了checkpoint，会覆盖预训练模型）
     # =========================================================================
     start_iter = 0
     if config['resume'] is not None:
@@ -302,12 +321,18 @@ def main():
     # 当前迭代计数
     current_iter = start_iter
 
+    # 记录训练开始时间
+    train_start_time = time.time()
+
     # 创建无限数据迭代器
     # 因为训练是基于迭代次数，可能需要多次遍历数据集
     model.train()
 
     while current_iter < total_iters:
         for clean in train_loader:
+            # 记录迭代开始时间
+            iter_start_time = time.time()
+
             current_iter += 1
 
             # 检查是否达到总迭代次数
@@ -339,8 +364,28 @@ def main():
             # 打印日志
             if current_iter % log_every == 0:
                 current_lr = optimizer.param_groups[0]['lr']
-                logger.info('Iter [{}/{}] Loss: {:.6f} LR: {:.6e}'.format(
-                    current_iter, total_iters, loss.item(), current_lr))
+
+                # 计算当次迭代耗时
+                iter_time = time.time() - iter_start_time
+
+                # 计算预计结束时间
+                elapsed_time = time.time() - train_start_time
+                iters_done = current_iter - start_iter
+                if iters_done > 0:
+                    # 计算每次迭代的平均时间
+                    time_per_iter = elapsed_time / iters_done
+                    # 计算剩余迭代次数
+                    iters_left = total_iters - current_iter
+                    # 计算剩余时间（秒）
+                    time_left = time_per_iter * iters_left
+                    # 计算预计结束时间
+                    eta = datetime.now() + timedelta(seconds=time_left)
+                    eta_str = eta.strftime('%Y-%m-%d %H:%M:%S')
+                else:
+                    eta_str = '计算中...'
+
+                logger.info('Iter [{}/{}] Loss: {:.6f} LR: {:.6e} Time: {:.3f}s ETA: {}'.format(
+                    current_iter, total_iters, loss.item(), current_lr, iter_time, eta_str))
 
             # 验证
             if current_iter % val_every == 0:

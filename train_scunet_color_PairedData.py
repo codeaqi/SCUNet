@@ -424,6 +424,9 @@ def main():
 
     while current_iter < total_iters:
         for gt, noisy in train_loader:
+            # 记录迭代开始时间
+            iter_start_time = time.time()
+
             current_iter += 1
 
             # 检查是否达到总迭代次数
@@ -454,6 +457,9 @@ def main():
             if current_iter % log_every == 0:
                 current_lr = optimizer.param_groups[0]['lr']
 
+                # 计算当次迭代耗时
+                iter_time = time.time() - iter_start_time
+
                 # 计算预计结束时间
                 elapsed_time = time.time() - train_start_time
                 iters_done = current_iter - start_iter
@@ -470,8 +476,8 @@ def main():
                 else:
                     eta_str = '计算中...'
 
-                logger.info('Iter [{}/{}] Loss: {:.6f} LR: {:.6e} ETA: {}'.format(
-                    current_iter, total_iters, loss.item(), current_lr, eta_str))
+                logger.info('Iter [{}/{}] Loss: {:.6f} LR: {:.6e} Time: {:.3f}s ETA: {}'.format(
+                    current_iter, total_iters, loss.item(), current_lr, iter_time, eta_str))
 
             # 验证
             if current_iter % val_every == 0:
