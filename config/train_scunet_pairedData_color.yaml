@@ -22,8 +22,11 @@ model:
 # 训练配置
 # =============================================================================
 batch_size: 24                      # 批大小
-num_workers: 4                      # DataLoader线程数
+num_workers: 20                      # DataLoader线程数
 total_iters: 1000000                # 总迭代次数
+pin_memory: true                    # 锁页内存，加速数据传输到GPU
+prefetch_factor: 4                  # 每个worker预取的batch数量
+persistent_workers: true            # 保持worker进程常驻，避免重建开销
 
 # =============================================================================
 # 优化器配置

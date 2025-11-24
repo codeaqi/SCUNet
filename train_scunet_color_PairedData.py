@@ -307,7 +307,9 @@ def main():
         batch_size=config['batch_size'],
         shuffle=True,
         num_workers=config['num_workers'],
-        pin_memory=True,
+        pin_memory=config['pin_memory'],
+        prefetch_factor=config['prefetch_factor'],
+        persistent_workers=config['persistent_workers'],
         drop_last=True
     )
     val_loader = DataLoader(
@@ -315,7 +317,9 @@ def main():
         batch_size=1,
         shuffle=False,
         num_workers=config['num_workers'],
-        pin_memory=True
+        pin_memory=config['pin_memory'],
+        prefetch_factor=config['prefetch_factor'],
+        persistent_workers=config['persistent_workers']
     )
 
     # =========================================================================
