@@ -23,11 +23,11 @@ by Kai Zhang (2021/05-2021/11)
 def main():
 
     # ----------------------------------------
-    # Preparation
+    # Preparation。psnr增强
     # ----------------------------------------
     parser = argparse.ArgumentParser()
-    parser.add_argument('--model_name', type=str, default='iter_60000', help='scunet_color_15, scunet_color_25, scunet_color_50')
-    parser.add_argument('--testset_name', type=str, default='snr', help='test kodak24, set, bsd68 | set12')
+    parser.add_argument('--model_name', type=str, default='iter_200000', help='scunet_color_15, scunet_color_25, scunet_color_50')
+    parser.add_argument('--testset_name', type=str, default='snr_gt', help='test kodak24, set, bsd68 | set12')
     parser.add_argument('--noise_level_img', type=int, default=25, help='noise level: 15, 25, 50')
     parser.add_argument('--x8', type=bool, default=False, help='x8 to boost performance')
     parser.add_argument('--show_img', type=bool, default=False, help='show the image')

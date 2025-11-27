@@ -10,8 +10,7 @@ from timm.models.layers import trunc_normal_, DropPath
 
 
 class WMSA(nn.Module):
-    """ Self-attention module in Swin Transformer
-    """
+    """Swin Transformer 窗口多头自注意力（Window MSA / Shifted Window MSA）"""
 
     def __init__(self, input_dim, output_dim, head_dim, window_size, type):
         super(WMSA, self).__init__()
@@ -34,13 +33,8 @@ class WMSA(nn.Module):
         self.relative_position_params = torch.nn.Parameter(self.relative_position_params.view(2*window_size-1, 2*window_size-1, self.n_heads).transpose(1,2).transpose(0,1))
 
     def generate_mask(self, h, w, p, shift):
-        """ generating the mask of SW-MSA
-        Args:
-            shift: shift parameters in CyclicShift.
-        Returns:
-            attn_mask: should be (1 1 w p p),
-        """
-        # supporting sqaure.
+        """生成移位窗口注意力的掩码，True 处代表不同窗口之间需要被屏蔽"""
+        # 支持方形窗口分块
         attn_mask = torch.zeros(h, w, p, p, p, p, dtype=torch.bool, device=self.relative_position_params.device)
         if self.type == 'W':
             return attn_mask
@@ -54,13 +48,7 @@ class WMSA(nn.Module):
         return attn_mask
 
     def forward(self, x):
-        """ Forward pass of Window Multi-head Self-attention module.
-        Args:
-            x: input tensor with shape of [b h w c];
-            attn_mask: attention mask, fill -inf where the value is True; 
-        Returns:
-            output: tensor shape [b h w c]
-        """
+        """输入输出均为 BHWC 格式；当 type 为 SW 时先做循环平移实现移位窗口"""
         if self.type!='W': x = torch.roll(x, shifts=(-(self.window_size//2), -(self.window_size//2)), dims=(1,2))
         x = rearrange(x, 'b (w1 p1) (w2 p2) c -> b w1 w2 p1 p2 c', p1=self.window_size, p2=self.window_size)
         h_windows = x.size(1)
@@ -89,6 +77,7 @@ class WMSA(nn.Module):
         return output
 
     def relative_embedding(self):
+        """按相对坐标差索引可学习位置偏置，返回形状 [heads, p^2, p^2]"""
         cord = torch.tensor(np.array([[i, j] for i in range(self.window_size) for j in range(self.window_size)]))
         relation = cord[:, None, :] - cord[None, :, :] + self.window_size -1
         # negative is allowed
@@ -97,8 +86,7 @@ class WMSA(nn.Module):
 
 class Block(nn.Module):
     def __init__(self, input_dim, output_dim, head_dim, window_size, drop_path, type='W', input_resolution=None):
-        """ SwinTransformer Block
-        """
+        """标准 Swin Transformer Block：MSA + MLP，两次 LayerNorm 与残差"""
         super(Block, self).__init__()
         self.input_dim = input_dim
         self.output_dim = output_dim
@@ -126,8 +114,7 @@ class Block(nn.Module):
 
 class ConvTransBlock(nn.Module):
     def __init__(self, conv_dim, trans_dim, head_dim, window_size, drop_path, type='W', input_resolution=None):
-        """ SwinTransformer and Conv Block
-        """
+        """并行卷积分支 + Transformer 分支的混合模块，用 1x1 融合"""
         super(ConvTransBlock, self).__init__()
         self.conv_dim = conv_dim
         self.trans_dim = trans_dim
@@ -152,11 +139,15 @@ class ConvTransBlock(nn.Module):
                 )
 
     def forward(self, x):
+        # 先用 1x1 做通道拆分，前 conv_dim 给 CNN，后 trans_dim 给 Transformer
         conv_x, trans_x = torch.split(self.conv1_1(x), (self.conv_dim, self.trans_dim), dim=1)
+        # 卷积分支：轻量残差卷积
         conv_x = self.conv_block(conv_x) + conv_x
+        # Transformer 分支：BCHW -> BHWC，走 Swin Block，再转回 BCHW
         trans_x = Rearrange('b c h w -> b h w c')(trans_x)
         trans_x = self.trans_block(trans_x)
         trans_x = Rearrange('b h w c -> b c h w')(trans_x)
+        # 两个分支 concat 后用 1x1 融合，再与输入做残差
         res = self.conv1_2(torch.cat((conv_x, trans_x), dim=1))
         x = x + res
 
@@ -166,6 +157,13 @@ class ConvTransBlock(nn.Module):
 class SCUNet(nn.Module):
 
     def __init__(self, in_nc=3, config=[2,2,2,2,2,2,2], dim=64, drop_path_rate=0.0, input_resolution=256):
+        """
+        SCUNet 主干：
+        - U 形结构，Down/Up 各层由 ConvTransBlock 组成，融合 CNN 与窗口注意力。
+        - config 列表表示每个 stage 的 Block 数量（共 7 个 stage）。
+        - dim 为第一层通道宽度，之后按 U-Net 规则倍增/减半。
+        - input_resolution 仅用于决定 SW-MSA 是否需要移位（窗口覆盖条件）。
+        """
         super(SCUNet, self).__init__()
         self.config = config
         self.dim = dim
@@ -225,22 +223,27 @@ class SCUNet(nn.Module):
         #self.apply(self._init_weights)
 
     def forward(self, x0):
-
+        # 记录原始大小，后续去除 padding
         h, w = x0.size()[-2:]
+        # 为了窗口与下采样对齐，填充到 64 的倍数（因为经过 3 次 stride=2 下采样）
         paddingBottom = int(np.ceil(h/64)*64-h)
         paddingRight = int(np.ceil(w/64)*64-w)
         x0 = nn.ReplicationPad2d((0, paddingRight, 0, paddingBottom))(x0)
 
+        # Encoder：逐级下采样并叠加卷积+Transformer block
         x1 = self.m_head(x0)
         x2 = self.m_down1(x1)
         x3 = self.m_down2(x2)
         x4 = self.m_down3(x3)
+        # Bottleneck
         x = self.m_body(x4)
+        # Decoder：上采样并与对应 encoder 特征相加（非 concat），保持通道一致
         x = self.m_up3(x+x4)
         x = self.m_up2(x+x3)
         x = self.m_up1(x+x2)
         x = self.m_tail(x+x1)
 
+        # 去除 padding，还原到输入分辨率
         x = x[..., :h, :w]
         
         return x
@@ -262,6 +265,6 @@ if __name__ == '__main__':
     # torch.cuda.empty_cache()
     net = SCUNet()
 
-    x = torch.randn((2, 3, 64, 128))
+    x = torch.randn((2, 3, 128, 128))
     x = net(x)
     print(x.shape)

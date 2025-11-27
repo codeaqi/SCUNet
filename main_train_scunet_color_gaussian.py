@@ -5,6 +5,8 @@ SCUNet 彩色高斯去噪训练脚本
 
 使用方法:
     python main_train_scunet_color_gaussian.py --config config/train_scunet_color_gaussian.yaml
+
+    训练的是公共数据集
 """
 
 import os

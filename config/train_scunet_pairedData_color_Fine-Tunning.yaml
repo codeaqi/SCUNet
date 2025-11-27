@@ -1,7 +1,7 @@
 # coding: utf-8
 # SCUNet 配对数据去噪训练配置文件 - 微调版本
 # 使用预训练模型在自己的数据上微调
-
+# python train_scunet_color_PairedData.py --config config/train_scunet_pairedData_color_Fine-Tunning.yaml
 # =============================================================================
 # 数据配置
 # =============================================================================
