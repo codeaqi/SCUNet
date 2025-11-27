@@ -1,0 +1,115 @@
+# coding: utf-8
+# SCUNet 盲图像去噪训练配置文件 (Blind Real-world Denoising)
+# 按照论文 Section 3.2 Data Synthesis 和 Section 5.1 Implementation details
+
+# =============================================================================
+# 数据配置
+# =============================================================================
+train_dir: datasets/train       # 训练集路径（高质量图像）
+val_dir: datasets/val            # 验证集路径
+patch_size: 128                  # 训练patch大小（论文为128x128）
+hq_size: 544                     # 高质量图像裁剪大小（论文为544x544，用于数据合成）
+
+# =============================================================================
+# 模型配置（论文参数）
+# =============================================================================
+model:
+  in_nc: 3                       # 输入通道数，彩色图像为3
+  config: [4, 4, 4, 4, 4, 4, 4]  # 每个尺度的SC块数量，论文为4
+  dim: 64                        # 基础通道数
+
+# =============================================================================
+# 训练配置（论文参数）
+# =============================================================================
+batch_size: 12                   # 批大小，论文为24，显存不足可减半为12
+num_workers: 4                   # DataLoader线程数
+total_iters: 800000              # 总迭代次数，论文为800k
+pin_memory: true                 # 锁页内存，加速数据传输到GPU
+prefetch_factor: 2               # 每个worker预取的batch数量
+persistent_workers: false        # 保持worker进程常驻
+
+# =============================================================================
+# 优化器配置（论文参数）
+# =============================================================================
+optimizer: Adam
+lr: 0.0001                       # 固定学习率1e-4（论文Section 5.2提到）
+betas: [0.9, 0.999]              # Adam的beta参数
+
+# =============================================================================
+# 损失函数
+# =============================================================================
+loss: L1                         # L1损失函数
+
+# =============================================================================
+# 降质策略配置（论文Section 3.2 Data Synthesis）
+# =============================================================================
+degradation:
+  # Gaussian噪声配置（论文Equation 7，sigma范围2-50）
+  gaussian_noise_range: [2, 50]
+  gray_noise_prob: 0.4           # 灰度噪声概率
+  color_noise_prob: 0.4          # 彩色噪声概率
+  # 剩余0.2概率为广义高斯噪声（3x3协方差矩阵）
+
+  # Poisson噪声配置（论文Equation 7，alpha范围2-4）
+  poisson_scale_range: [2, 4]
+
+  # Speckle噪声配置（乘性噪声）
+  speckle_noise_range: [2, 50]
+
+  # JPEG压缩噪声配置（质量因子20-95）
+  jpeg_quality_range: [20, 95]
+
+  # Resizing配置（缩放因子0.5-2.0）
+  resize_scale_range: [0.5, 2.0]
+
+  # Double Degradation Strategy（论文Section 3.2）
+  double_degradation: true       # 是否应用两次降质
+
+# 注意：论文中提到的降质概率
+# - Gaussian和JPEG：概率为1.0（总是应用）
+# - Poisson, Speckle, Camera, Resize：概率为0.5（随机应用）
+# - Random Shuffle Strategy：每次随机打乱降质顺序
+
+# =============================================================================
+# 验证配置
+# =============================================================================
+val_noise_level: 25              # 验证时使用的高斯噪声等级
+
+# =============================================================================
+# 保存与日志配置
+# =============================================================================
+save_dir: experiments/scunet_blind_real  # 模型保存目录
+save_every: 50000                # 每多少迭代保存checkpoint（论文每50k）
+val_every: 5000                  # 每多少迭代验证一次
+log_every: 100                   # 每多少迭代打印日志
+
+# =============================================================================
+# 其他配置
+# =============================================================================
+seed: 123                        # 随机种子
+resume: null                     # 恢复训练的checkpoint路径，null表示从头训练
+pretrained: null                 # 预训练模型路径（可选）
+# pretrained: model_zoo/scunet_color_real_psnr.pth  # 可以加载作者的预训练模型进行微调
+
+# =============================================================================
+# 训练说明
+# =============================================================================
+# 1. 本配置严格按照论文Section 3.2和5.2实现盲图像去噪训练
+# 2. 数据合成策略包含5种噪声类型：Gaussian, Poisson, Speckle, JPEG, Camera Sensor
+#    - Gaussian: 3D广义高斯噪声，3x3协方差矩阵（论文Equation 7）
+#    - Poisson: 信号依赖噪声（论文Equation 7，alpha范围2-4）
+#    - Speckle: 乘性噪声
+#    - JPEG: 压缩伪影（质量因子20-95）
+#    - Camera Sensor: 完整Bayer+ISP流程（Brooks et al.[4] + utils/ISP工具）
+#      * RGB → Bayer RAW (RGGB pattern)
+#      * Read noise + Shot noise（ISO-dependent）
+#      * Demosaicing（Laroche-Prescott算法）
+#      * White balance + Tone mapping + Gamma correction
+# 3. 使用Random Shuffle Strategy和Double Degradation Strategy
+# 4. Resizing操作同时应用于noisy和clean image
+# 5. 训练数据从高质量图像在线合成，每次迭代都是不同的降质组合
+# 6. 学习率固定为1e-4，不进行衰减（论文Section 5.2）
+# 7. 如果显存不足，可以将batch_size减小到8或6
+# 8. 总训练时间取决于硬件，论文使用4张GPU训练约3-4天
+# 9. Camera Sensor noise使用项目utils/ISP中的demosaic_gradient和white_balance_1
+#    实现完整的相机ISP pipeline，而非简化版本
